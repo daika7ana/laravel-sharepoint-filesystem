@@ -15,6 +15,7 @@ use League\Flysystem\UnableToCopyFile;
 use League\Flysystem\UnableToCreateDirectory;
 use League\Flysystem\UnableToDeleteDirectory;
 use League\Flysystem\UnableToDeleteFile;
+use League\Flysystem\UnableToListContents;
 use League\Flysystem\UnableToMoveFile;
 use League\Flysystem\UnableToReadFile;
 use League\Flysystem\UnableToRetrieveMetadata;
@@ -201,7 +202,7 @@ class SharePointAdapter implements FilesystemAdapter
                 throw new RuntimeException('Failed to create directory: '.$response->body());
             }
         } catch (Throwable $exception) {
-            throw UnableToCreateDirectory::dueToFailure($path, $exception);
+            throw UnableToCreateDirectory::atLocation($path, $exception->getMessage(), $exception);
         }
     }
 
@@ -252,7 +253,7 @@ class SharePointAdapter implements FilesystemAdapter
                     ->get($endpoint);
 
                 if ($response->failed()) {
-                    return;
+                    throw new RuntimeException('Failed to list contents: '.$response->body());
                 }
 
                 $payload = $response->json();
@@ -288,8 +289,8 @@ class SharePointAdapter implements FilesystemAdapter
 
                 $endpoint = $payload['@odata.nextLink'] ?? null;
             }
-        } catch (Throwable) {
-            return;
+        } catch (Throwable $exception) {
+            throw UnableToListContents::atLocation($path, $deep, $exception);
         }
     }
 
