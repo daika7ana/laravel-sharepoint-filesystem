@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace SahabLibya\SharePointFilesystem;
 
+use Closure;
 use GuzzleHttp\Psr7\Stream;
+use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
 use League\Flysystem\Config;
 use League\Flysystem\DirectoryAttributes;
@@ -37,7 +40,7 @@ class SharePointAdapter implements FilesystemAdapter
     private ?string $rootItemId;
 
     public function __construct(
-        private string $accessToken,
+        private Closure|string $tokenSource,
         private ?string $driveId = null,
         string $prefix = '',
         array $options = [],
@@ -49,6 +52,29 @@ class SharePointAdapter implements FilesystemAdapter
         $this->rootItemId = is_string($configuredRootItemId) && trim($configuredRootItemId) !== ''
             ? trim($configuredRootItemId)
             : null;
+    }
+
+    private function getToken(bool $refresh = false): string
+    {
+        if (is_callable($this->tokenSource)) {
+            return (string) call_user_func($this->tokenSource, $refresh);
+        }
+
+        return (string) $this->tokenSource;
+    }
+
+    private function httpClient(): PendingRequest
+    {
+        return Http::withToken($this->getToken())
+            ->retry(2, 1, function (\Exception $exception, PendingRequest $request) {
+                if (! $exception instanceof RequestException || $exception->response->status() !== 401) {
+                    return false;
+                }
+
+                $request->withToken($this->getToken(refresh: true));
+
+                return true;
+            }, throw: false);
     }
 
     public function fileExists(string $path): bool
@@ -78,7 +104,7 @@ class SharePointAdapter implements FilesystemAdapter
         try {
             $endpoint = $this->baseUrl.$this->driveItemPath($path).':/content';
 
-            $response = Http::withToken($this->accessToken)
+            $response = $this->httpClient()
                 ->timeout(300)
                 ->withBody($contents, 'application/octet-stream')
                 ->put($endpoint);
@@ -97,7 +123,7 @@ class SharePointAdapter implements FilesystemAdapter
             if (is_resource($contents)) {
                 $endpoint = $this->baseUrl.$this->driveItemPath($path).':/content';
 
-                $response = Http::withToken($this->accessToken)
+                $response = $this->httpClient()
                     ->timeout(300)
                     ->withBody($contents, 'application/octet-stream')
                     ->put($endpoint);
@@ -120,7 +146,7 @@ class SharePointAdapter implements FilesystemAdapter
     {
         try {
             $endpoint = $this->baseUrl.$this->driveItemPath($path).':/content';
-            $response = Http::withToken($this->accessToken)
+            $response = $this->httpClient()
                 ->get($endpoint);
 
             if ($response->failed()) {
@@ -153,7 +179,7 @@ class SharePointAdapter implements FilesystemAdapter
             $this->guardItemRootMutation($path, 'delete');
 
             $endpoint = $this->baseUrl.$this->driveItemPath($path);
-            $response = Http::withToken($this->accessToken)
+            $response = $this->httpClient()
                 ->delete($endpoint);
 
             if ($response->failed()) {
@@ -170,7 +196,7 @@ class SharePointAdapter implements FilesystemAdapter
             $this->guardItemRootMutation($path, 'delete');
 
             $endpoint = $this->baseUrl.$this->driveItemPath($path);
-            $response = Http::withToken($this->accessToken)
+            $response = $this->httpClient()
                 ->delete($endpoint);
 
             if ($response->failed()) {
@@ -191,7 +217,7 @@ class SharePointAdapter implements FilesystemAdapter
 
             $endpoint = $this->baseUrl.$this->childrenPath($parentPath, true);
 
-            $response = Http::withToken($this->accessToken)
+            $response = $this->httpClient()
                 ->post($endpoint, [
                     'name' => $folderName,
                     'folder' => new \stdClass,
@@ -249,7 +275,7 @@ class SharePointAdapter implements FilesystemAdapter
             $endpoint = $this->baseUrl.$this->childrenPath($path);
 
             while ($endpoint) {
-                $response = Http::withToken($this->accessToken)
+                $response = $this->httpClient()
                     ->get($endpoint);
 
                 if ($response->failed()) {
@@ -322,7 +348,7 @@ class SharePointAdapter implements FilesystemAdapter
             $parentReference = $this->parentReferenceForCopy($parentPath);
             $endpoint = $this->baseUrl.$this->driveItemPath($source).':/copy';
 
-            $response = Http::withToken($this->accessToken)
+            $response = $this->httpClient()
                 ->withHeaders(['Content-Type' => 'application/json'])
                 ->post($endpoint, [
                     'parentReference' => $parentReference,
@@ -353,7 +379,7 @@ class SharePointAdapter implements FilesystemAdapter
     {
         try {
             $endpoint = $this->baseUrl.$this->driveItemPath($path, $pathIsPrefixed);
-            $response = Http::withToken($this->accessToken)
+            $response = $this->httpClient()
                 ->get($endpoint);
 
             if ($response->failed()) {
@@ -462,7 +488,7 @@ class SharePointAdapter implements FilesystemAdapter
         $deadline = microtime(true) + $this->copyMonitorTimeout;
 
         while (true) {
-            $response = Http::withToken($this->accessToken)
+            $response = $this->httpClient()
                 ->get($monitorUrl);
 
             if ($response->failed()) {

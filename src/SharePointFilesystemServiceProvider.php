@@ -72,10 +72,15 @@ class SharePointFilesystemServiceProvider extends ServiceProvider
      */
     private function createDriver($app, array $config): FilesystemAdapter
     {
-        $accessToken = $this->resolveAccessToken($config);
+        // Resolve eagerly so misconfiguration fails at disk resolution, as before.
+        $this->resolveAccessToken($config);
+
+        $tokenProvider = function (bool $refresh = false) use ($config): string {
+            return $this->resolveAccessToken($config, $refresh);
+        };
 
         $adapter = new SharePointAdapter(
-            $accessToken,
+            $tokenProvider,
             $config['drive_id'] ?? null,
             $config['prefix'] ?? '',
             $this->adapterOptions($config)
@@ -91,9 +96,9 @@ class SharePointFilesystemServiceProvider extends ServiceProvider
     /**
      * Resolve an access token without changing the existing default flow.
      */
-    private function resolveAccessToken(array $config): string
+    private function resolveAccessToken(array $config, bool $refresh = false): string
     {
-        return $this->app->make(GraphTokenProvider::class)->tokenFor($config);
+        return $this->app->make(GraphTokenProvider::class)->tokenFor($config, $refresh);
     }
 
     /**

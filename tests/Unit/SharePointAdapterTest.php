@@ -8,6 +8,7 @@ use League\Flysystem\Config;
 use League\Flysystem\UnableToCopyFile;
 use League\Flysystem\UnableToDeleteDirectory;
 use League\Flysystem\UnableToDeleteFile;
+use League\Flysystem\UnableToListContents;
 use League\Flysystem\UnableToMoveFile;
 use SahabLibya\SharePointFilesystem\SharePointAdapter;
 
@@ -519,4 +520,33 @@ it('returns unix timestamps for mime type metadata', function (): void {
 
     expect($attributes->mimeType())->toBe('application/pdf')
         ->and($attributes->lastModified())->toBe(strtotime($lastModified));
+});
+
+it('refreshes the token and retries once when graph returns 401', function (): void {
+    $calls = [];
+    $adapter = new SharePointAdapter(function (bool $refresh = false) use (&$calls): string {
+        $calls[] = $refresh;
+
+        return $refresh ? 'fresh-token' : 'expired-token';
+    }, 'drive-id');
+
+    Http::fakeSequence()
+        ->push('unauthorized', 401)
+        ->push('file contents', 200);
+
+    expect($adapter->read('report.txt'))->toBe('file contents')
+        ->and($calls)->toBe([false, true]);
+
+    Http::assertSentCount(2);
+    Http::assertSent(fn (Request $request): bool => $request->hasHeader('Authorization', 'Bearer expired-token'));
+    Http::assertSent(fn (Request $request): bool => $request->hasHeader('Authorization', 'Bearer fresh-token'));
+});
+
+it('throws UnableToListContents when graph rejects a listing request', function (): void {
+    Http::fake([
+        '*' => Http::response('denied', 403),
+    ]);
+
+    expect(fn () => iterator_to_array(sharepointAdapter()->listContents('', false)))
+        ->toThrow(UnableToListContents::class);
 });

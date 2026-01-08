@@ -144,3 +144,29 @@ it('does not include access tokens in exception messages', function () {
             ->not->toContain('stored-refresh-token');
     }
 });
+
+it('bypasses the cached client-credentials token when a refresh is requested', function () {
+    $tokenUrl = 'https://login.microsoftonline.com/test-tenant/oauth2/v2.0/token';
+
+    Http::fake([
+        $tokenUrl => Http::sequence()
+            ->push(['access_token' => 'cached-access-token', 'expires_in' => 3600], 200)
+            ->push(['access_token' => 'refreshed-access-token', 'expires_in' => 3600], 200),
+        '*' => Http::response('unexpected request', 500),
+    ]);
+
+    $provider = app(GraphTokenProvider::class);
+    $config = [
+        'auth_mode' => 'client_credentials',
+        'client_id' => 'test-client-id',
+        'client_secret' => 'test-client-secret',
+        'tenant_id' => 'test-tenant',
+        'drive_id' => 'test-drive-id',
+    ];
+
+    expect($provider->tokenFor($config))->toBe('cached-access-token')
+        ->and($provider->tokenFor($config))->toBe('cached-access-token')
+        ->and($provider->tokenFor($config, true))->toBe('refreshed-access-token');
+
+    Http::assertSentCount(2);
+});

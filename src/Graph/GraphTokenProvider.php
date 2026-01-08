@@ -19,15 +19,15 @@ final class GraphTokenProvider implements AccessTokenProvider
     /**
      * @param  array<string, mixed>  $config
      */
-    public function tokenFor(array $config): string
+    public function tokenFor(array $config, bool $refresh = false): string
     {
         $authMode = strtolower((string) ($config['auth_mode'] ?? 'client_credentials'));
 
         return match ($authMode) {
-            'client_credentials' => $this->clientCredentialsToken($config),
+            'client_credentials' => $this->clientCredentialsToken($config, $refresh),
             'device_code' => $this->container
                 ->make(DeviceCodeAccessTokenProvider::class)
-                ->getAccessToken($config),
+                ->getAccessToken($config, $refresh),
             default => throw new RuntimeException(
                 "Unsupported SharePoint/OneDrive auth_mode [{$authMode}]."
             ),
@@ -48,13 +48,17 @@ final class GraphTokenProvider implements AccessTokenProvider
     /**
      * @param  array<string, mixed>  $config
      */
-    private function clientCredentialsToken(array $config): string
+    private function clientCredentialsToken(array $config, bool $refresh = false): string
     {
         $cacheKey = 'sharepoint_access_token_'.md5(json_encode([
             $config['client_id'] ?? '',
             $config['tenant_id'] ?? 'common',
             $config['drive_id'] ?? '',
         ]));
+
+        if ($refresh) {
+            Cache::forget($cacheKey);
+        }
 
         return Cache::remember($cacheKey, 3500, function () use ($config) {
             $clientId = $config['client_id'] ?? null;

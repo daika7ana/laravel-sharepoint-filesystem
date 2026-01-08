@@ -12,7 +12,7 @@ final class DeviceCodeAccessTokenProvider
 {
     public function __construct(private DelegatedTokenStore $tokens) {}
 
-    public function getAccessToken(array $config): string
+    public function getAccessToken(array $config, bool $forceRefresh = false): string
     {
         $key = MicrosoftIdentityConfiguration::tokenKey($config);
         $stored = $this->tokens->get($key);
@@ -26,7 +26,7 @@ final class DeviceCodeAccessTokenProvider
         $accessToken = $stored['access_token'] ?? null;
         $expiresAt = (int) ($stored['expires_at'] ?? 0);
 
-        if (is_string($accessToken) && $accessToken !== '' && $expiresAt > time() + 60) {
+        if (! $forceRefresh && is_string($accessToken) && $accessToken !== '' && $expiresAt > time() + 60) {
             return $accessToken;
         }
 
